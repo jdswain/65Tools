@@ -2,7 +2,8 @@
 ; ../../../Hardware/Mini816/docs/em16-profile.md describes it:
 ;   1. RAM: banks $00-$07 apart, bank $10 the same as bank $00.
 ;   2. The boot window is the top of the flash: $00:E000 is $0F:E000.
-;   3. Nothing at $C030, $C040 or slot 1's DEVSEL: the open bus, $FF.
+;   3. $FF at $C030 (the FDC's SRA, PS/2 mode only), and at $C040 and
+;      $C090, nothing there: the open bus.
 ;   4. The flash's software ID: $BF, $B7; then its data again.
 ;   5. Programming ANDs a byte in ($5A, then $0F: $0A); a sector erase
 ;      leaves $FF; $A5 programmed for test/mini816.sh to find in the

@@ -7,7 +7,9 @@ MODULE Em65C22; (* A W65C22N VIA, the Mini816's: its ports and their
    the output pins of port B and CA2 and CB2 each time they change
    (Lines). CA1 and CB1 are inputs the board drives (SetCA1, SetCB1); an
    active edge sets the flag, latches the port when ACR enables it, and
-   ends a handshake.
+   ends a handshake. CB2 is one too while PCR makes it an input (SetCB2):
+   an active edge sets its flag, which reading or writing port B clears
+   but in the independent modes.
 
    Timer 1 counts from its latch, at the latch + 2 cycles a period in
    free run, and drives PB7 when ACR bit 7 is set: low from the write of
@@ -42,6 +44,7 @@ MODULE Em65C22; (* A W65C22N VIA, the Mini816's: its ports and their
     srN: INTEGER;                   (* the bits shifted, 8 a byte; -1: not running *)
     srNext: LONGINT;                (* the next bit's time *)
     ca1, cb1, ca2, cb2: INTEGER;    (* the lines' levels *)
+    cb2in: INTEGER;                 (* CB2 as the board drives it *)
     ca2Pulse, cb2Pulse: LONGINT;    (* a pulse output's end *)
     pb6: INTEGER;                   (* PB6 as last seen, for T2's count *)
     portA, portB: Pins; lines: Lines;
@@ -298,6 +301,14 @@ MODULE Em65C22; (* A W65C22N VIA, the Mini816's: its ports and their
     cb1 := level
   END SetCB1;
 
+  (* CB2 as an input (PCR's CB2 modes 0-3; 2 and 3 the rising edge) *)
+  PROCEDURE SetCB2*(level: INTEGER; now: LONGINT);
+    VAR m: INTEGER;
+  BEGIN Tick(now); m := Cb2Mode();
+    IF (m < 4) & (level # cb2in) & ((level = 1) = (m >= 2)) THEN ifr := ORA(ifr, fCB2) END;
+    cb2in := level
+  END SetCB2;
+
   PROCEDURE Reset*;
   BEGIN
     ora := 0; orb := 0; ddra := 0; ddrb := 0; acr := 0; pcr := 0; ifr := 0; ier := 0; sr := 0;
@@ -308,5 +319,5 @@ MODULE Em65C22; (* A W65C22N VIA, the Mini816's: its ports and their
   END Reset;
 
 BEGIN never := 1000000; never := never * never * 1000000;
-  portA := PullUp; portB := PullUp; lines := NoLines; last := 0; ca1 := 1; cb1 := 1; Reset
+  portA := PullUp; portB := PullUp; lines := NoLines; last := 0; ca1 := 1; cb1 := 1; cb2in := 1; Reset
 END Em65C22.

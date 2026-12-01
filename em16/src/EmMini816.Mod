@@ -3,14 +3,15 @@ MODULE EmMini816; (* The Mini816 (../../../Hardware/Mini816, its
    512K of flash (EmFlash), the CPLD's decode, the W65C22 (Em65C22) and
    the Z85C30 (EmZ85C30), the TMS9118 (EmTMS9918), the keyboard, the
    joystick and the microSD card on the VIA (EmSD's card), and the
-   TIM-Bus's slots.
+   82077AA floppy disk controller (Em82077), as rev B has them (rev A,
+   with the TIM-Bus's slots and no controller, was never built).
 
    The CPLD latches bank bits 0-3 only, so the map repeats every 16 banks:
 
      $00:0000-$00:BFFF   RAM
      $00:C000-$00:CFFF   I/O: $C000 VIA, $C010 SCC (mirrored every 4),
-                         $C020 VDP, $C080 + n * 16 slot n's DEVSEL,
-                         $Cn00 its IOSEL, $C800 the slots' IOSTRB
+                         $C020 VDP, $C030 FDC (mirrored every 8),
+                         $C040-$CFFF nothing
      $00:D000-$00:FFFF   the top 12K of the flash, the boot window
      $01-$07             RAM
      $08-$0F             the flash
@@ -25,11 +26,18 @@ MODULE EmMini816; (* The Mini816 (../../../Hardware/Mini816, its
    now counts the CPU clocks, the time the SCC and the rest run by; phi2
    counts PHI2's cycles, a stretched one among them once, the VIA's.
 
-   IRQ is the wired OR of the VIA's, the SCC's and the cards'; NMI and
-   reset are buttons (EmHost.Buttons: SIGUSR1 and SIGUSR2). Reset resets
-   the CPU, the VIA and the cards but not the SCC, which has no reset
-   pin, or the SD card. STP ends the run; Run keeps to real time but
-   with Turbo.
+   IRQ is the wired OR of the VIA's and the SCC's; NMI and reset are
+   buttons (EmHost.Buttons: SIGUSR1 and SIGUSR2). Reset resets the CPU,
+   the VIA, the VDP and the FDC (the CPLD's NOT RESB) but not the SCC,
+   which has no reset pin, or the SD card. STP ends the run; Run keeps to
+   real time but with Turbo.
+
+   The FDC is an 82077AA in PC/AT mode at $C030, its register A2-A0, with
+   two drives whose disks are images (Em82077.Mount: -disk0, -disk1). It
+   has no DMA (/DACK high, TC low): a program polls MSR in non-DMA mode.
+   Its INT is CB2, high while asserted (and low while the DOR's DMA gate
+   leaves it tristated). It runs in the time the SoC's devices do, now
+   in EmHost.hz's cycles (Fclk).
 
    The SD card's SPI is port B's, bit by bit: PB3 MOSI, PB4 SCK, PB5 CS
    (low selects), PB6 MISO, in mode 0: the card takes MOSI as SCK rises
@@ -53,17 +61,11 @@ MODULE EmMini816; (* The Mini816 (../../../Hardware/Mini816, its
    the PHI2 cycles since the change), and the samples brought up to now
    as the run goes. *)
 
-  IMPORT EmHost, EmW816, EmFlash, Em65C22, EmZ85C30, EmSD, EmTMS9918, EmSound;
+  IMPORT EmHost, EmW816, EmFlash, Em65C22, EmZ85C30, EmSD, EmTMS9918, EmSound, Em82077;
 
   CONST
     pclk* = 7372800;              (* the SCC's PCLK, never stretched *)
     vdpXtal = 10738635;           (* the VDP's crystal *)
-
-  TYPE
-    (* a TIM-Bus card: an access to its slot's DEVSEL (sel 0), IOSEL (1) or
-       the shared IOSTRB (2), at A7-A0; a read's byte, or -1 not driven *)
-    Card* = PROCEDURE (sel, addr, data: INTEGER; write: BOOLEAN): INTEGER;
-    CardLine* = PROCEDURE (): BOOLEAN;
 
   VAR
     ram: ARRAY 80000H OF BYTE;
@@ -72,9 +74,6 @@ MODULE EmMini816; (* The Mini816 (../../../Hardware/Mini816, its
     cpuHz*: LONGINT;
     now*, phi2*: LONGINT;
     turbo: BOOLEAN;
-    cards: ARRAY 8 OF Card;
-    cardIrq: ARRAY 8 OF CardLine;
-    cardReset: ARRAY 8 OF PROCEDURE;
     nextButtons, nextPace, nextTick: LONGINT;
     (* the SD card: port B's pins as last driven, the bits of the byte
        shifted in, the byte, the card's byte going out, MISO *)
@@ -83,6 +82,7 @@ MODULE EmMini816; (* The Mini816 (../../../Hardware/Mini816, its
     matrix: ARRAY 16 OF INTEGER;  (* each column's keys down, a bit a row *)
     column: INTEGER;              (* the column selected *)
     cb1: INTEGER;                 (* CB1 as the VDP drives it *)
+    cb2: INTEGER;                 (* CB2 as the FDC drives it *)
     joyArrows*: INTEGER;          (* 1: the window's arrows are the joystick's *)
     quit: BOOLEAN;                (* the window closed *)
 
@@ -110,11 +110,6 @@ MODULE EmMini816; (* The Mini816 (../../../Hardware/Mini816, its
   PROCEDURE SetCardDetect*(low: BOOLEAN);
   BEGIN cdLow := low
   END SetCardDetect;
-
-  (* slot n's card, its IRQ line and its reset (NIL: none) *)
-  PROCEDURE SetCard*(n: INTEGER; c: Card; irq: CardLine; reset: PROCEDURE);
-  BEGIN cards[n] := c; cardIrq[n] := irq; cardReset[n] := reset
-  END SetCard;
 
   PROCEDURE JoyArrows*;
   BEGIN joyArrows := 1
@@ -157,24 +152,17 @@ MODULE EmMini816; (* The Mini816 (../../../Hardware/Mini816, its
   BEGIN IF cpuHz = pclk THEN t := now ELSE t := now * pclk DIV cpuHz END; RETURN t
   END Pclk;
 
-  PROCEDURE CardAccess(n, sel, a, d: INTEGER; write: BOOLEAN): INTEGER;
-    VAR v: INTEGER;
-  BEGIN v := -1;
-    IF cards[n] # NIL THEN v := cards[n](sel, AND(a, 0FFH), d, write) END;
-    IF v < 0 THEN v := openBus END;
-    RETURN v
-  END CardAccess;
+  (* the time in the SoC's clock's cycles, the FDC's *)
+  PROCEDURE Fclk(): LONGINT;
+  BEGIN RETURN now DIV cpuHz * EmHost.hz + now MOD cpuHz * EmHost.hz DIV cpuHz
+  END Fclk;
 
-  (* the IOSTRB space is every card's *)
-  PROCEDURE Strobe(a, d: INTEGER; write: BOOLEAN): INTEGER;
-    VAR n, v, r: INTEGER;
-  BEGIN r := -1;
-    FOR n := 0 TO 7 DO
-      IF cards[n] # NIL THEN v := cards[n](2, AND(a, 0FFH), d, write); IF v >= 0 THEN r := v END END
-    END;
-    IF r < 0 THEN r := openBus END;
-    RETURN r
-  END Strobe;
+  (* CB2 from the FDC's INT *)
+  PROCEDURE FdcLine;
+    VAR v: INTEGER;
+  BEGIN IF Em82077.Irq() THEN v := 1 ELSE v := 0 END;
+    IF v # cb2 THEN cb2 := v; Em65C22.SetCB2(v, phi2) END
+  END FdcLine;
 
   PROCEDURE IO(a, d: INTEGER; write: BOOLEAN): INTEGER;
     VAR v: INTEGER;
@@ -186,10 +174,9 @@ MODULE EmMini816; (* The Mini816 (../../../Hardware/Mini816, its
     ELSIF a < 0C030H THEN
       IF write THEN EmTMS9918.Write(a, d, Vclk()) ELSE v := EmTMS9918.Read(a, Vclk()) END;
       VdpLine
-    ELSIF a < 0C080H THEN                           (* IO_SP3, none *)
-    ELSIF a < 0C100H THEN v := CardAccess(AND((a - 0C080H) DIV 16, 7), 0, a, d, write)
-    ELSIF a < 0C800H THEN v := CardAccess(AND(a DIV 100H, 7), 1, a, d, write)
-    ELSE v := Strobe(a, d, write)
+    ELSIF a < 0C040H THEN
+      IF write THEN Em82077.Write(a, d, Fclk()) ELSE v := Em82077.Read(a, Fclk()) END;
+      FdcLine
     END;
     RETURN v
   END IO;
@@ -257,18 +244,14 @@ MODULE EmMini816; (* The Mini816 (../../../Hardware/Mini816, its
 
   (* IRQB, the devices brought up to now first *)
   PROCEDURE Irq(): BOOLEAN;
-    VAR n: INTEGER; r: BOOLEAN;
-  BEGIN EmTMS9918.Tick(Vclk()); VdpLine; Em65C22.Tick(phi2); EmZ85C30.Tick(Pclk());
-    r := Em65C22.Irq() OR EmZ85C30.Irq();
-    FOR n := 0 TO 7 DO IF (cardIrq[n] # NIL) & cardIrq[n]() THEN r := TRUE END END;
-    RETURN r
+  BEGIN EmTMS9918.Tick(Vclk()); VdpLine; Em82077.Tick(Fclk()); FdcLine; Em65C22.Tick(phi2); EmZ85C30.Tick(Pclk());
+    RETURN Em65C22.Irq() OR EmZ85C30.Irq()
   END Irq;
 
   (* RESB: all but the SCC *)
   PROCEDURE Reset*;
-    VAR n: INTEGER;
   BEGIN Em65C22.SetCA1(CardDetect(), phi2); Em65C22.Reset; EmTMS9918.Reset; VdpLine;
-    FOR n := 0 TO 7 DO IF cardReset[n] # NIL THEN cardReset[n] END END;
+    Em82077.Reset; cb2 := -1; FdcLine;             (* the VIA told CB2's level *)
     EmW816.SetBus(Bus, Irq); EmW816.Reset
   END Reset;
 
@@ -289,7 +272,8 @@ MODULE EmMini816; (* The Mini816 (../../../Hardware/Mini816, its
   BEGIN nextButtons := now; nextPace := now; nextTick := now;
     WHILE ~EmW816.stopped & ~quit DO EmW816.Step;
       IF now >= nextTick THEN
-        EmTMS9918.Tick(Vclk()); VdpLine; Em65C22.Tick(phi2); EmZ85C30.Tick(Pclk()); nextTick := now + 64;
+        EmTMS9918.Tick(Vclk()); VdpLine; Em82077.Tick(Fclk()); FdcLine; Em65C22.Tick(phi2); EmZ85C30.Tick(Pclk());
+        nextTick := now + 64;
         IF EmSound.on THEN EmSound.Advance(now) END
       END;
       IF now >= nextButtons THEN Buttons END;
@@ -304,11 +288,10 @@ MODULE EmMini816; (* The Mini816 (../../../Hardware/Mini816, its
     VAR i: INTEGER;
   BEGIN
     FOR i := 0 TO LEN(ram) - 1 DO ram[i] := 0 END;
-    FOR i := 0 TO 7 DO cards[i] := NIL; cardIrq[i] := NIL; cardReset[i] := NIL END;
     ramMask := 7FFFFH; ioClks := 8; openBus := 0FFH; cpuHz := pclk; now := 0; phi2 := 0; turbo := FALSE;
     sdPins := 0FFH; sdBits := 0; sdIn := 0; sdOut := 0FFH; miso := 1; cdLow := TRUE;
     FOR i := 0 TO 15 DO matrix[i] := 0 END;
-    column := 15; cb1 := 1; joyArrows := 0; quit := FALSE;
+    column := 15; cb1 := 1; cb2 := 0; joyArrows := 0; quit := FALSE;
     Em65C22.SetPins(PinsA, PinsB, Lines)
   END Init;
 

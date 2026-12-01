@@ -487,12 +487,12 @@ their closing `bra halt` replaced by STP to end the run).
     em16 -mini816 [-t] [-flash file] [-rom file] [-flashsize 128K|256K|512K] [-ramsize 128K|512K]
                   [-noflashwrite] [-iostretch n] [-openbus v] [-cpuclk hz] [-turbo]
                   [-scca console|pty|tcp:PORT|none] [-sccb console|pty|tcp:PORT|none]
-                  [-sd file] [-sdcd low|high] [-video] [-joyarrows] [-key col,row] [-fbdump ppm]
-                  [-nosound] [-soundcb2] [-wav file]
+                  [-sd file] [-sdcd low|high] [-disk0 file] [-disk1 file] [-video] [-joyarrows]
+                  [-key col,row] [-fbdump ppm] [-nosound] [-soundcb2] [-wav file]
 
 `-mini816` emulates the Mini816, a W65C816S board
-(`../../../Hardware/Mini816`), as its `docs/em16-profile.md` describes
-it, instead of the other machines: its own CPU, memory map and devices,
+(`../../../Hardware/Mini816-v2`, rev B: rev A was never built), as its
+`docs/em16-profile.md` describes it, instead of the other machines: its own CPU, memory map and devices,
 kept to real time (7.3728 MHz) but with `-turbo`.
 
 - The processor is `EmW816`, the W65C816S chip: each instruction makes
@@ -532,6 +532,15 @@ kept to real time (7.3728 MHz) but with `-turbo`.
   a time behind the bits. MISO reads 1 with the card deselected or
   out. Its detect is CA1, low with a card in, or high with `-sdcd
   high`.
+- The floppy disk controller (`Em82077`, the -fpga machine's 82077AA)
+  is at $C030 in PC/AT mode, its register A2-A0, mirrored every 8. Its
+  two drives' disks are `-disk0` and `-disk1` (720K, 1.44M or 2.88M
+  images, in track, side, sector order). The board has no DMA for it, so
+  a program uses non-DMA mode (SPECIFY with ND) and polls MSR. Its INT is
+  the VIA's CB2, high while asserted (an input to PCR's CB2 modes 0-3,
+  its edge setting the flag): low while the DOR's DMA gate is off. It
+  keeps the SoC's time, the CPU's clocks scaled to `EmHost.hz`, and
+  RESB resets it.
 - The VDP (`EmTMS9918`) at $C020 is a TMS9918A with 16K of VRAM, in
   its own time (its 10.738635 MHz crystal: 342 pixels a line, 262 lines,
   59.92 frames a second), a line drawn as the beam leaves it: Graphics
@@ -557,7 +566,7 @@ kept to real time (7.3728 MHz) but with `-turbo`.
 - The window's Machine menu presses the NMI and reset buttons, and
   ejects or inserts the SD card (CA1 then changes, an edge for the
   VIA); SIGUSR1 presses NMI, SIGUSR2 reset (the CPU, the VIA, the VDP
-  and the TIM-Bus cards, not the SCC or the card). STP ends the run, or
+  and the FDC, not the SCC or the card). STP ends the run, or
   with `-video` leaves the window and its last frame; closing the
   window ends em16.
 
@@ -642,6 +651,12 @@ free run on PB7 at 1000.11 Hz, PB7 toggled by the CPU at 500.19 Hz and
 the shift register in free run on CB2 at 2003.48 Hz (a bit 2 x (N + 2)
 cycles), each found in the file for its 250 ms at its pitch to 0.2%,
 silence between, and CB2's only with `-soundcb2`.
+`test/mini816fd.sh` gives `test/mini816fd.s` a 1.44M disk and drives the
+FDC polled: INT on CB2 out of reset, the four drives' ready changes,
+VERSION, SPECIFY, RECALIBRATE and SEEK (each INT on CB2, SENSE INTERRUPT
+STATUS), the disk changed bit cleared by the step, a sector read (with
+no TC, the result as the chip leaves it), written and read back; the
+image then checked, and without `-disk0` the disk changed bit still set.
 `test/hd.sh` runs a 20 MB disk with `-scsitiming` (`test/hd.s`, polled):
 from power on, the selection answered at 1 s and UNIT ATTENTION, NOT
 READY (02 04 01) until the spin-up at 5 s; then reads and a write timed

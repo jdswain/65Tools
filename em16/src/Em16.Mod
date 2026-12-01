@@ -10,8 +10,8 @@ MODULE Em16; (* em16, an emulator of the 65C816 and its relatives, for
    em16 -mini816 [-t] [-flash file] [-rom file] [-flashsize 128K|256K|512K] [-ramsize 128K|512K]
         [-noflashwrite] [-iostretch n] [-openbus v] [-cpuclk hz] [-turbo]
         [-scca console|pty|tcp:PORT|none] [-sccb console|pty|tcp:PORT|none]
-        [-sd file] [-sdcd low|high] [-video] [-joyarrows] [-key col,row] [-fbdump ppm]
-        [-nosound] [-soundcb2] [-wav file]
+        [-sd file] [-sdcd low|high] [-disk0 file] [-disk1 file] [-video] [-joyarrows]
+        [-key col,row] [-fbdump ppm] [-nosound] [-soundcb2] [-wav file]
 
    On the default machine and under -fpga the floppy disks are the
    82077AA's, or the WD1793's with -wd1793, and -scsi puts a disk at ID 0
@@ -39,7 +39,8 @@ MODULE Em16; (* em16, an emulator of the 65C816 and its relatives, for
    the bus reads ($FF), -cpuclk the CPU's clock (7.3728M; the SCC's PCLK
    stays), -scca and -sccb the SCC's channels' hosts (A the console, B
    none), -sd the microSD card's image and -sdcd the level of its detect
-   with the card in (low). -video opens the VDP's window, whose keys are
+   with the card in (low), -disk0 and -disk1 the floppy disks of its
+   82077AA's drives 0 and 1 (720K, 1.44M or 2.88M images). -video opens the VDP's window, whose keys are
    the keyboard's, the keypad and a game controller the joystick (with
    -joyarrows the arrows and right Option too); -key holds a key of the
    matrix down from power on; -fbdump writes the VDP's last frame. The
@@ -375,7 +376,7 @@ MODULE Em16; (* em16, an emulator of the 65C816 and its relatives, for
           OR Equal(arg, "-ramsize") OR Equal(arg, "-iostretch") OR Equal(arg, "-openbus")
           OR Equal(arg, "-cpuclk") OR Equal(arg, "-scca") OR Equal(arg, "-sccb")
           OR Equal(arg, "-sd") OR Equal(arg, "-sdcd") OR Equal(arg, "-key") OR Equal(arg, "-fbdump")
-          OR Equal(arg, "-wav")) THEN
+          OR Equal(arg, "-wav") OR Equal(arg, "-disk0") OR Equal(arg, "-disk1")) THEN
         INC(i); Env.Arg(i, val);
         IF Equal(arg, "-flash") THEN flash := val
         ELSIF Equal(arg, "-rom") THEN rom := val
@@ -399,6 +400,8 @@ MODULE Em16; (* em16, an emulator of the 65C816 and its relatives, for
         ELSIF Equal(arg, "-scca") THEN SccHost(EmZ85C30.A, val)
         ELSIF Equal(arg, "-sccb") THEN SccHost(EmZ85C30.B, val)
         ELSIF Equal(arg, "-sd") THEN bad := ~EmSD.Mount(val)
+        ELSIF Equal(arg, "-disk0") THEN bad := ~Em82077.Mount(0, val)
+        ELSIF Equal(arg, "-disk1") THEN bad := ~Em82077.Mount(1, val)
         ELSIF Equal(arg, "-fbdump") THEN dump := val
         ELSIF Equal(arg, "-wav") THEN
           IF ~EmSound.Record(val) THEN ErrStr("Cannot write "); ErrStr(val); EmHost.Ln(EmHost.err); bad := TRUE END
