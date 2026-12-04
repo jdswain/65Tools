@@ -36,6 +36,7 @@ MODULE ASO; (* Output of the 65xx assembler.
     MemFill = 0FFH;     (* between the runs of code in a memory file *)
 
   VAR F: Files.File; R: Files.Rider;
+    system: INTEGER;    (* a module's system, the version byte's high 4 bits: 0 OS16, 1 MiniDOS *)
     expList, body: ASB.Object;  (* of the module, WriteSymbols' *)
     nofExp: INTEGER;
     sum: ARRAY 4 OF LONGINT;   (* of the bytes written, by position in a word *)
@@ -618,6 +619,11 @@ MODULE ASO; (* Output of the 65xx assembler.
     END
   END WriteMap;
 
+  (* The system a .816 module is for, in its version byte: 0 OS16, 1 MiniDOS. *)
+  PROCEDURE SetSystem*(s: INTEGER);
+  BEGIN system := s
+  END SetSystem;
+
   PROCEDURE WriteModule(name: ARRAY OF CHAR; legacy: BOOLEAN);
     VAR text: ASG.Section; obj: ASB.Object; sig: ASB.Signature;
       i, version, nofTD: INTEGER; entry: LONGINT;
@@ -633,7 +639,7 @@ MODULE ASO; (* Output of the 65xx assembler.
     IF (ASS.errcnt = 0) & Create(name) THEN
       WString(modid);
       FOR i := 0 TO 3 DO W1(key[i]) END;
-      IF legacy THEN W1(1) ELSE W1(2) END;   (*layout version*)
+      IF legacy THEN W1(1) ELSE W1(2 + system * 10H) END;   (*layout version, and the system*)
       W4(0);   (*size, which the loaders do not use*)
       FOR i := 0 TO ASB.nofImports - 1 DO
         WString(ASB.imports[i].name); W4(ASB.imports[i].key)

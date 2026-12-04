@@ -42,6 +42,7 @@ MODULE AS; (* The 65xx assembler: command line and control.
     ASH.Str("  -I dir       add dir to the include and symbol file search path"); ASH.Ln;
     ASH.Str("  -D sym[=val] define symbol sym, as 1 if no value is given"); ASH.Ln;
     ASH.Str("  -legacy      write .816 and .smb files for the C Oberon compiler"); ASH.Ln;
+    ASH.Str("  -sys dos     a .816 module for MiniDOS (the Mini816's), not OS16"); ASH.Ln;
     ASH.Str("  -v           report the passes"); ASH.Ln;
     ASH.Str("  -h           show this help"); ASH.Ln
   END Help;
@@ -71,6 +72,12 @@ MODULE AS; (* The 65xx assembler: command line and control.
       ELSIF (arg = "-h") OR (arg = "--help") OR (arg = "-?") THEN help := TRUE
       ELSIF arg = "-v" THEN verbose := TRUE
       ELSIF arg = "-legacy" THEN legacy := TRUE
+      ELSIF arg = "-sys" THEN
+        IF i + 1 < ASE.ArgCount() THEN INC(i); ASE.Arg(i, val) ELSE val[0] := 0X END;
+        IF val = "dos" THEN ASO.SetSystem(1)
+        ELSIF val = "os16" THEN ASO.SetSystem(0)
+        ELSE ASH.Str("-sys: dos or os16"); ASH.Ln; bad := TRUE
+        END
       ELSIF arg[1] = "o" THEN Value(arg, i, outName)
       ELSIF arg[1] = "I" THEN Value(arg, i, val);
         IF val[0] # 0X THEN ASS.AddPath(val) END
