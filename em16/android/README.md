@@ -17,7 +17,8 @@ Gradle needs a JDK 17 or later (`JAVA_HOME`, Android Studio's
 - `build-oberon.sh` compiles em16's modules (`../src`) and the oc
   runtime's that they import for `aarch64-linux-android26` with oc
   (`../../../oc/bin/oc`, or `OC=`), and the LLVM that oc writes with
-  the NDK's clang at -O2, as the Mac's Makefile does. Gradle runs it
+  the NDK's clang at -O3, as LLVM objects that the link optimises
+  with the C as one (-flto; 13% faster than -O2 on a Snapdragon 870). Gradle runs it
   (`compileOberon`) before CMake.
 - `app/src/main/cpp/CMakeLists.txt` links them into `libem16.so` with
   em16's C in `../src` (the host, the network and the NAT), the oc

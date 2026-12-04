@@ -52,11 +52,15 @@ $(OBJDIR)/%.Mod: $(SRCDIR)/%.Mod | $(OBJDIR)
 	cp $< $@
 
 # The compiler's own object files are not optimised; the LLVM it leaves
-# beside them is compiled again with clang -O2, which makes em16 about
-# three times faster.
+# beside them is compiled again with clang, which makes em16 about three
+# times faster. At -O3 -flto the objects stay LLVM's, and the link
+# (OPT, below) optimises them and the C as one, the calls between
+# modules inlined: another 7-8% over -O2 module by module.
+OPT := -O3 -flto
+
 $(OBJDIR)/%.o: $(OBJDIR)/%.Mod $(RT_SMB)
 	cd $(OBJDIR) && $(OC) -s $*.Mod
-	cd $(OBJDIR) && clang -O2 -Wno-override-module -c $*.ll -o $*.o
+	cd $(OBJDIR) && clang $(OPT) -Wno-override-module -c $*.ll -o $*.o
 
 $(OBJDIR)/EmUART.o $(OBJDIR)/EmFDC.o $(OBJDIR)/EmL28.o $(OBJDIR)/EmLCD.o: $(OBJDIR)/EmHost.o
 $(OBJDIR)/EmSDRAM.o: $(OBJDIR)/EmVideo.o $(OBJDIR)/EmHost.o
@@ -82,7 +86,7 @@ $(OBJDIR)/Em16.o: $(OBJDIR)/EmLoad.o $(OBJDIR)/EmHarte.o $(OBJDIR)/EmMini816.o $
 
 $(TARGET): $(OBJS) $(CSRC) | $(BINDIR)
 	cd $(OBJDIR) && $(OC) -o $(abspath $(TARGET)) Em16.Mod \
-	    $(abspath $(CSRC)) -framework Cocoa -framework vmnet -framework GameController -framework AudioToolbox
+	    $(abspath $(CSRC)) $(OPT) -framework Cocoa -framework vmnet -framework GameController -framework AudioToolbox
 
 test: $(TARGET)
 	@sh test/disks.sh

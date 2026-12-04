@@ -17,14 +17,21 @@
    its positions. A finger is a trackpad: moved, it moves the pointer; a
    tap is a click; held still, the button is held until it is lifted,
    and what it does meanwhile is a drag (a menu pulled down, a window
-   moved). Standard output and error go to the log (tag em16). */
+   moved). Standard output and error go to the log (tag em16).
 
+   The CPU's thread is kept to the fastest cores (preferBigCores): left
+   to the scheduler it can run on a little core, at a quarter of the
+   board's speed. Every 10 s the log has the speed it ran at and the core
+   it was on. */
+
+#define _GNU_SOURCE   /* sched_setaffinity, cpu_set_t */
 #include <android/log.h>
 #include <android/native_window.h>
 #include <android_native_app_glue.h>
 #include <errno.h>
 #include <math.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,6 +52,8 @@ extern int EmVideo__text;
 extern uint8_t EmVideo__font[];
 extern int EmHost__adb;
 extern int EmHost__pace;
+extern int64_t EmHost__hz;
+extern int64_t EmSoC__now;
 void EmVIA__AdbKeyDown(int kc);
 void EmVIA__AdbKeyUp(int kc);
 void EmVIA__AdbMouseMove(int dx, int dy);
@@ -61,6 +70,8 @@ void oc_set_args(int argc, char **argv);
 
 static volatile int cpuDone;   /* the guest stopped */
 static volatile int stopDisplay;
+static volatile pid_t cpuTid;   /* the CPU's thread, 0 before it starts */
+static void preferBigCores(pid_t tid);
 
 /* ---- EmHost's display, for Em16.Main ---- */
 
@@ -237,6 +248,7 @@ static void onCmd(struct android_app *app, int32_t cmd) {
     case APP_CMD_WINDOW_RESIZED: case APP_CMD_CONFIG_CHANGED: if (window) geometry(); break;
     case APP_CMD_TERM_WINDOW: window = NULL; break;
     case APP_CMD_LOST_FOCUS: if (lastButtons) { mouseButton(0); lastButtons = 0; } haveLast = 0; break;
+    case APP_CMD_GAINED_FOCUS: preferBigCores(cpuTid); break;
     default: break;
     }
 }
@@ -279,12 +291,70 @@ static void *logger(void *arg) {
     return NULL;
 }
 
+/* ---- the CPU's thread on the fastest cores ---- */
+
+/* The CPUs with the highest clock: the prime core, or the big cluster
+   where there is none. A Snapdragon 870 runs the SoC at 9 MHz of its
+   40.5 on an A55, 37-44 on a 2.4 GHz A77 and 48-55 on its 3.2 GHz one;
+   given the A77s and the prime core, the scheduler kept to the A77s.
+   Nothing if they are all alike. Again as the activity comes to the
+   front: a move to the background's cores forgets it. */
+static void preferBigCores(pid_t tid) {
+    enum { Max = 64 };
+    long f[Max], lo = 0, hi = 0;
+    int i, n = (int)sysconf(_SC_NPROCESSORS_CONF), any = 0;
+    cpu_set_t set;
+    char path[96];
+    FILE *fp;
+    if (tid == 0) return;
+    if (n > Max) n = Max;
+    for (i = 0; i < n; i++) {
+        f[i] = 0;
+        snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", i);
+        if ((fp = fopen(path, "r")) != NULL) { if (fscanf(fp, "%ld", &f[i]) != 1) f[i] = 0; fclose(fp); }
+        if (f[i] > 0 && (lo == 0 || f[i] < lo)) lo = f[i];
+        if (f[i] > hi) hi = f[i];
+    }
+    if (hi == lo) return;
+    CPU_ZERO(&set);
+    for (i = 0; i < n; i++) if (f[i] == hi) { CPU_SET(i, &set); any = 1; }
+    if (any && sched_setaffinity(tid, sizeof set, &set) != 0) LOG("sched_setaffinity: %d", errno);
+}
+
+/* the core the CPU's thread last ran on, -1 not known */
+static int cpuCore(void) {
+    char path[64], buf[1024], *p;
+    int i, n, core = -1;
+    FILE *fp;
+    snprintf(path, sizeof path, "/proc/self/task/%d/stat", (int)cpuTid);
+    if ((fp = fopen(path, "r")) == NULL) return -1;
+    n = (int)fread(buf, 1, sizeof buf - 1, fp); fclose(fp);
+    if (n <= 0) return -1;
+    buf[n] = 0;
+    p = strrchr(buf, ')');   /* field 39, counting from the state after the name */
+    for (i = 0; p && i < 37; i++) p = strchr(p + 1, ' ');
+    if (p) core = atoi(p + 1);
+    return core;
+}
+
+/* every 10 s, the SoC's speed since the last, against its own clock */
+static void speedLog(void) {
+    static int64_t t0, c0;
+    int64_t t = nowMs(), c = EmSoC__now;
+    if (t0 == 0) { t0 = t; c0 = c; return; }
+    if (t - t0 < 10000) return;
+    LOG("%.1f MHz of the board's %.1f, on core %d", (double)(c - c0) / (double)(t - t0) / 1000.0, (double)EmHost__hz / 1e6, cpuCore());
+    t0 = t; c0 = c;
+}
+
 static char rom[512], disk[512], font[512];
 static char *argv[] = { "em16", "-fpga", "-video", "-bootrom", rom, "-scsi", disk, "-net", "nat", "-font", font, NULL };
 static int argc = 9;
 
 static void *cpu(void *arg) {
     (void)arg;
+    cpuTid = gettid();
+    preferBigCores(cpuTid);
     oc_set_args(argc, argv);
     Em16__init();   /* Em16.Main: the machine made, then RunVideo until the guest stops */
     cpuDone = 1;
@@ -315,6 +385,7 @@ void android_main(struct android_app *app) {
             if (app->destroyRequested) break;
         }
         touchTimers();
+        speedLog();
         if (window && (EmVideo__dirty || redraw)) { EmVideo__dirty = 0; redraw = 0; render(); }
         if ((cpuDone || stopDisplay) && !app->destroyRequested) { ANativeActivity_finish(app->activity); cpuDone = stopDisplay = 0; }
     }

@@ -1014,8 +1014,8 @@ MODULE EmCore; (* The 65C816 of the Tang Nano 20K SoC: cpu_65c816.v of
   (* The edge at the end of a cycle without a bus cycle of the core's own:
      the bytes taken, the fill landing (rdy: its ready is in this cycle),
      a jump, and the next fill. s the state the cycle ran, intr whether
-     an interrupt was pending in it, pbr PBR in it. *)
-  PROCEDURE Queue(s: INTEGER; rdy, intr: BOOLEAN; pbr: INTEGER);
+     an interrupt was pending in it, pbr PBR in it, now the clock after it. *)
+  PROCEDURE Queue(s: INTEGER; rdy, intr: BOOLEAN; pbr: INTEGER; now: LONGINT);
     VAR qc, fa0, nf: INTEGER; stn, stf, start, busy, drop: BOOLEAN;
   BEGIN
     qh := AND(qh + take, 7); qn := qn - take; qc := qn; fa0 := fa; busy := fbusy; drop := fdrop;
@@ -1033,7 +1033,7 @@ MODULE EmCore; (* The 65C816 of the Tang Nano 20K SoC: cpu_65c816.v of
       ELSE faddr := pbr * 10000H + fa0
       END;
       fbusy := TRUE; fdrop := FALSE;
-      fEnd := clock() + fetch(faddr, clock(), fw, fn)
+      fEnd := now + fetch(faddr, now, fw, fn)
     END
   END Queue;
 
@@ -1080,25 +1080,31 @@ MODULE EmCore; (* The 65C816 of the Tang Nano 20K SoC: cpu_65c816.v of
       END;
       IF jmp THEN qn := 0; fa := jpc END;
       IF clock() - t >= 2 THEN irq1 := irqLine(); irq2 := irq1 ELSE irq2 := irq1; irq1 := irqLine() END
-    ELSIF fbusy & (clock() + 1 < fEnd) & ((s = sFetch) & (qn = 0) & ~xp & ~lp & ~Intr() OR (s = sOps) & (qn < Olen())
-        OR (s = sXop) & (qn = 0)) THEN
-      (* waiting for the fill in flight, which is not ready yet: the cycles
-         before its ready change nothing but irq1 *)
-      wait(fEnd - 1 - clock()); irq1 := irqLine()
     ELSE
-      busy := fbusy; rdy := fbusy & (clock() + 1 >= fEnd); intr := Intr(); pbr := PBR;
-      CASE s OF
-        sFetch: Fetch(intr, clock())
-      | sOps: Ops
-      | sImp: Imp
-      | sWai: Wai
-      | sStp:
-      | sXop: Xop
-      | sMd: Md
-      END;
-      wait(1);
-      Queue(s, rdy, intr, pbr);
-      IF ~busy OR rdy THEN irq2 := irq1 END; irq1 := irqLine()
+      (* No time passes in this cycle until wait(1), and that passes one
+         clock: t is the clock until then, t + 1 after (the bus's clock()
+         is an indirect call, taken once) *)
+      t := clock();
+      IF fbusy & (t + 1 < fEnd) & ((s = sFetch) & (qn = 0) & ~xp & ~lp & ~Intr() OR (s = sOps) & (qn < Olen())
+          OR (s = sXop) & (qn = 0)) THEN
+        (* waiting for the fill in flight, which is not ready yet: the cycles
+           before its ready change nothing but irq1 *)
+        wait(fEnd - 1 - t); irq1 := irqLine()
+      ELSE
+        busy := fbusy; rdy := fbusy & (t + 1 >= fEnd); intr := Intr(); pbr := PBR;
+        CASE s OF
+          sFetch: Fetch(intr, t)
+        | sOps: Ops
+        | sImp: Imp
+        | sWai: Wai
+        | sStp:
+        | sXop: Xop
+        | sMd: Md
+        END;
+        wait(1);
+        Queue(s, rdy, intr, pbr, t + 1);
+        IF ~busy OR rdy THEN irq2 := irq1 END; irq1 := irqLine()
+      END
     END
   END Step;
 

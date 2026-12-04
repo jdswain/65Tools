@@ -31,7 +31,9 @@ add_library(em16 SHARED
   ${OC_REPO}/runtime/posix/Env_rt.c
   ${OBERON_OBJS})
 
-target_compile_options(em16 PRIVATE -O2 -Wall -Wno-unused-parameter)
+# -O3 and link-time optimisation, the Oberon objects (build-oberon.sh's,
+# LLVM's) and the C optimised as one
+target_compile_options(em16 PRIVATE -O3 -flto -Wall -Wno-unused-parameter)
 # ANativeActivity_onCreate is the glue's, and must be exported
-set_target_properties(em16 PROPERTIES LINK_FLAGS "-u ANativeActivity_onCreate")
+set_target_properties(em16 PROPERTIES LINK_FLAGS "-u ANativeActivity_onCreate -O3 -flto")
 target_link_libraries(em16 native_app_glue android log m)
