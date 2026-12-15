@@ -55,7 +55,9 @@ MODULE Em82077; (* The Intel 82077AA floppy disk controller of the carrier
    head is on, unless implied seek is on; the data rate must suit the disk
    (a 1.44M image read at 250K gives "missing address mark"); DSKCHG is
    set at reset and while a drive is empty, and a step with a disk in the
-   drive clears it.
+   drive clears it. Swap (em16's -swap0 and -swap1) takes a drive's disk
+   out at a time of the SoC's and puts another in, or none, as a hand
+   would: DSKCHG set, until a step.
 
    Time: a step takes SPECIFY's step rate, (16 - SRT) ms at 500K, longer
    at the slower rates, and a read, write or READ ID finds its sector
@@ -101,6 +103,19 @@ MODULE Em82077; (* The Intel 82077AA floppy disk controller of the carrier
     clock: LONGINT;                 (* the latest time the chip has been given *)
     secStart: LONGINT;              (* when the sector in hand was found *)
     tcSeen: BOOLEAN;                (* TC came with a byte of this sector *)
+    swapAt: ARRAY 2 OF LONGINT;     (* Swap's: when, in ms of the SoC's time; -1 none *)
+    swapName: ARRAY 2 OF ARRAY 256 OF CHAR;   (* the disk put in, "-" none *)
+
+  (* Drive d's (0 or 1) disk taken out at msAt ms of the SoC's time, and
+     the image name put in ("-": the drive left empty). *)
+  PROCEDURE Swap*(d, msAt: INTEGER; name: ARRAY OF CHAR);
+    VAR i: INTEGER;
+  BEGIN
+    IF (d >= 0) & (d <= 1) THEN swapAt[d] := msAt; i := 0;
+      WHILE (i < LEN(swapName[d]) - 1) & (i < LEN(name)) & (name[i] # 0X) DO swapName[d][i] := name[i]; INC(i) END;
+      swapName[d][i] := 0X
+    END
+  END Swap;
 
   PROCEDURE Mount*(d: INTEGER; name: ARRAY OF CHAR): BOOLEAN;
     VAR k, size: INTEGER; ok: BOOLEAN;
@@ -290,6 +305,15 @@ MODULE Em82077; (* The Intel 82077AA floppy disk controller of the carrier
     VAR d: INTEGER;
   BEGIN
     IF now > clock THEN clock := now END;
+    FOR d := 0 TO 1 DO
+      IF (swapAt[d] >= 0) & (now >= swapAt[d] * ms) THEN swapAt[d] := -1;
+        IF (swapName[d][0] = "-") & (swapName[d][1] = 0X) THEN
+          mounted[d] := FALSE; changed[d] := TRUE;
+          EmHost.Str(EmHost.out, "82077AA: Took out disk "); EmHost.Int(EmHost.out, d); EmHost.Ln(EmHost.out)
+        ELSIF Mount(d, swapName[d]) THEN
+        END
+      END
+    END;
     IF (phase = execRead) & (Arrived(now) - pos > 16) THEN
       Finish(40H, 10H, 0)                                   (* overrun *)
     END;
@@ -562,5 +586,5 @@ MODULE Em82077; (* The Intel 82077AA floppy disk controller of the carrier
 
 BEGIN mounted[0] := FALSE; mounted[1] := FALSE; mounted[2] := FALSE; mounted[3] := FALSE;
   spt[0] := 18; spt[1] := 18; spt[2] := 18; spt[3] := 18; nextID := 0; clock := 0; secStart := 0;
-  tcSeen := FALSE; Reset
+  tcSeen := FALSE; swapAt[0] := -1; swapAt[1] := -1; Reset
 END Em82077.

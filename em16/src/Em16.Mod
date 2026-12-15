@@ -4,7 +4,7 @@ MODULE Em16; (* em16, an emulator of the 65C816 and its relatives, for
 
    em16 [-t] [-cpu l28|rockwell|wdc|816] [-fpga] [-c832] [-sysclk hz] [-cpuclk hz] [-turbo] [-smc] [-nodisplay] [-bootrom rom.bin]
         [-dp addr] [-sp addr] [-video] [-fbdump ppm] [-prof file cycles] [-test-pattern]
-        [-console] [-disk0 file] [-disk1 file] [-wd1793]
+        [-console] [-disk0 file] [-disk1 file] [-swap0 ms file] [-swap1 ms file] [-wd1793]
         [-scsi file] [-scsitiming] [-sd file] [-net vmnet|vmnet-host|vmnet-bridged:IF|udp:LPORT:RPORT[:HOST]] [-mac aa:bb:cc:dd:ee:ff]
         [-rtc file] [-rtctime YYYYMMDDhhmmss] [-nortc] [-adbkey code] [-adbmouse dx dy] file ...
    em16 -mini816 [-t] [-flash file] [-rom file] [-flashsize 128K|256K|512K] [-ramsize 128K|512K]
@@ -14,7 +14,9 @@ MODULE Em16; (* em16, an emulator of the 65C816 and its relatives, for
         [-key col,row] [-fbdump ppm] [-nosound] [-soundcb2] [-wav file]
 
    On the default machine and under -fpga the floppy disks are the
-   82077AA's, or the WD1793's with -wd1793, and -scsi puts a disk at ID 0
+   82077AA's, or the WD1793's with -wd1793 (-swap0 and -swap1 take the
+   82077AA's disk out after ms of the board's time and put the file in,
+   "-" none: its disk-changed line set, as by hand), and -scsi puts a disk at ID 0
    on the SCSI bus (-scsitiming, under -fpga, gives it the time a drive
    of about 1990 takes: EmSCSI); -sd puts a card in the microSD slot, an SDHC card of
    the file's raw blocks. The L28's are its WD1793's. Under -fpga the
@@ -175,6 +177,9 @@ MODULE Em16; (* em16, an emulator of the 65C816 and its relatives, for
         ELSIF EmFDC.Mount(k, val) THEN
         END;
         INC(index, 2)
+      ELSIF (Equal(arg, "-swap0") OR Equal(arg, "-swap1")) & (index + 2 < n) THEN
+        k := ORD(arg[5]) - ORD("0"); Env.Arg(index + 1, val); Env.Arg(index + 2, profArg);
+        Em82077.Swap(k, Number(val), profArg); INC(index, 3)
       ELSIF Equal(arg, "-wd1793") THEN INC(index)
       ELSIF Equal(arg, "-scsi") & (index + 1 < n) THEN Env.Arg(index + 1, val);
         IF EmSCSI.Mount(val) THEN END; INC(index, 2)
@@ -199,7 +204,7 @@ MODULE Em16; (* em16, an emulator of the 65C816 and its relatives, for
       ELSIF Equal(arg, "-adbmouse") & (index + 2 < n) THEN
         Env.Arg(index + 1, val); adbDx := Number(val); Env.Arg(index + 2, val); adbDy := Number(val); INC(index, 3)
       ELSIF Equal(arg, "-?") THEN
-        ErrStr("Usage: em16 [-t] [-tfrom addr skip count] [-cpu l28|rockwell|wdc|816] [-fpga] [-c832] [-sysclk hz] [-cpuclk hz] [-turbo] [-smc] [-nodisplay] [-bootrom rom.bin] [-font hex] [-dp addr] [-sp addr] [-video] [-fbdump ppm] [-prof file cycles] [-test-pattern] [-console] [-disk0 file] [-disk1 file] [-wd1793] [-scsi file] [-scsitiming] [-sd file] [-adbkey code] [-adbmouse dx dy] file ...");
+        ErrStr("Usage: em16 [-t] [-tfrom addr skip count] [-cpu l28|rockwell|wdc|816] [-fpga] [-c832] [-sysclk hz] [-cpuclk hz] [-turbo] [-smc] [-nodisplay] [-bootrom rom.bin] [-font hex] [-dp addr] [-sp addr] [-video] [-fbdump ppm] [-prof file cycles] [-test-pattern] [-console] [-disk0 file] [-disk1 file] [-swap0 ms file] [-swap1 ms file] [-wd1793] [-scsi file] [-scsitiming] [-sd file] [-adbkey code] [-adbmouse dx dy] file ...");
         EmHost.Ln(EmHost.err); bad := TRUE
       ELSE ErrStr("Invalid: option '"); ErrStr(arg); ErrStr("'"); EmHost.Ln(EmHost.err); bad := TRUE
       END

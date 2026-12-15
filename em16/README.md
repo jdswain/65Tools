@@ -143,7 +143,7 @@ have 1 MB, its symbol table 200000 symbols.
 ## The SoC (-fpga)
 
     em16 -fpga [-c832] [-sysclk hz] [-cpuclk hz] [-turbo] [-smc] [-nodisplay] [-bootrom rom.bin] [-font font.hex] [-video] [-fbdump ppm] [-prof file cycles]
-               [-disk0 img] [-disk1 img] [-wd1793] [-scsi img] [-scsitiming] [-sd img]
+               [-disk0 img] [-disk1 img] [-swap0 ms img] [-swap1 ms img] [-wd1793] [-scsi img] [-scsitiming] [-sd img]
                [-net vmnet|vmnet-host|vmnet-bridged:IF|udp:LPORT:RPORT[:HOST]]
                [-mac aa:bb:cc:dd:ee:ff] [-rtc file] [-rtctime YYYYMMDDhhmmss] [-nortc]
                [-adbkey code] [-adbmouse dx dy] [file ...]
@@ -366,7 +366,11 @@ engine). The comments at the top of `Em82077.Mod`, `EmSCSI.Mod` and
 `EmDMA.Mod` list what they do and leave out.
 
 - **Floppy**, `-disk0` and `-disk1`: 720K, 1.44M or 2.88M images, the
-  sectors in the order track, side, sector. The 82077AA is in PC/AT
+  sectors in the order track, side, sector. `-swap0` and `-swap1` take a
+  drive's disk out after *ms* milliseconds of the board's time and put
+  the image in (`-` leaves the drive empty), as a hand would: the
+  drive's disk-changed line (DIR bit 7) is set until the head steps with
+  a disk in. OS16's `test-swap` uses it. The 82077AA is in PC/AT
   mode. Set ND with SPECIFY for polled transfers (RQM while the FIFO
   has a byte, or room); without it the transfer is DMA, DRQ while the
   DOR's DMA gate is on. Either way a read's bytes arrive at the data
