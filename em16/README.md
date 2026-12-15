@@ -516,7 +516,9 @@ kept to real time (7.3728 MHz) but with `-turbo`.
   chip erase, software ID), complete at once. `-flash` names the file
   that holds it, each change written through as a disk image's is (a
   missing file is made, erased, at the first write); `-rom` puts an
-  image at the top, a boot ROM whose vectors are at $FFE0-$FFFF.
+  image at the top, a boot ROM whose vectors are at $FFE0-$FFFF. The
+  chip is `-flashsize`'s, else the `-flash` file's when it is 128K or
+  256K, else 512K; a smaller one repeats through banks $08-$0F.
 - The VIA (`Em65C22`) at $C000 counts PHI2's cycles, a stretched I/O
   cycle once; the SCC (`EmZ85C30`) at $C010 runs from PCLK, 7.3728 MHz
   whatever `-cpuclk` is, each channel at the rate of its baud-rate
