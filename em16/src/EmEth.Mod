@@ -20,7 +20,8 @@ MODULE EmEth; (* The carrier's ENC424J600 Ethernet controller (Microchip
    Mb/s; reception into the ring from ERXST (the next packet pointer, the
    receive status vector, the frame and its CRC, PKTCNT, PKTDEC, the
    filters of ERXFCON: unicast, not-me, multicast, broadcast, the hash
-   table, magic packet); the DMA's copy and checksum, at once; the
+   table, magic packet); the DMA's copy and checksum, at once (EDMACS in
+   network order, its high byte at 7E10h, as the chip has it); the
    interrupts (EIR, EIE, INTIE) onto the cards' IRQ#; ETHRST, TXRST and
    RXRST; MAC loopback; and the PHY through MIREGADR, MICMD, MIRD and
    MIWR, a 100 Mb/s full duplex link that comes up 5 ms after a reset
@@ -322,7 +323,7 @@ MODULE EmEth; (* The carrier's ENC424J600 Ethernet controller (Microchip
     VAR src, dst, len, i, sum, b, econ1: INTEGER; cs: BOOLEAN;
   BEGIN econ1 := reg[ECON1]; src := W(EDMAST); dst := W(EDMADST); len := W(EDMALEN);
     cs := AND(econ1, 4) = 0; sum := 0;
-    IF AND(econ1, 8) # 0 THEN sum := EOR(W(EDMACS), 0FFFFH) END;
+    IF AND(econ1, 8) # 0 THEN sum := EOR(reg[EDMACS] * 100H + reg[EDMACS + 1], 0FFFFH) END;
     FOR i := 0 TO len - 1 DO b := Ram(src);
       IF ODD(i) THEN sum := sum + b ELSE sum := sum + b * 100H END;
       IF AND(econ1, 10H) # 0 THEN Poke(dst, b); dst := NextDMA(dst) END;
@@ -330,7 +331,7 @@ MODULE EmEth; (* The carrier's ENC424J600 Ethernet controller (Microchip
     END;
     IF cs THEN
       WHILE sum > 0FFFFH DO sum := AND(sum, 0FFFFH) + LSR(sum, 16) END;
-      SetW(EDMACS, EOR(sum, 0FFFFH))
+      sum := EOR(sum, 0FFFFH); reg[EDMACS] := LSR(sum, 8); reg[EDMACS + 1] := AND(sum, 0FFH)
     END;
     reg[ECON1] := AND(reg[ECON1], 0DFH); Raise(DMAIF)
   END DMA;

@@ -255,9 +255,10 @@ t3:             lda #$04                ; ERXST: the ring from 4000h
                 jsr dma
                 ldx #s_cs
                 jsr puts
-                lda #$10                ; EDMACS
-                jsr rreg
-                jsr hex16
+                lda #$10                ; EDMACS, in network order: A9 then 53
+                jsr hexreg
+                lda #$11
+                jsr hexreg
                 lda #$1E                ; ECON1SET: DMACPY, DMANOCS
                 sta eth_ah
                 lda #$14
