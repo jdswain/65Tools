@@ -36,7 +36,8 @@ MODULE Em16; (* em16, an emulator of the 65C816 and its relatives, for
    with -turbo: -flash is the file that holds its flash (made at the first
    write if it is not there, read-only if the file is), -rom an image put
    at the top of the flash (a boot ROM, its vectors at $FFE0-$FFFF), the
-   sizes the smaller chips, -noflashwrite the FLASH_WRITE jumper off,
+   sizes the smaller chips (a -flash file of 128K or 256K is that
+   chip without it), -noflashwrite the FLASH_WRITE jumper off,
    -iostretch an I/O cycle's CPU clocks (8), -openbus what nothing driving
    the bus reads ($FF), -cpuclk the CPU's clock (7.3728M; the SCC's PCLK
    stays), -scca and -sccb the SCC's channels' hosts (A the console, B
@@ -372,9 +373,9 @@ MODULE Em16; (* em16, an emulator of the 65C816 and its relatives, for
   (* em16 -mini816 ... (this module's head) *)
   PROCEDURE Mini;
     VAR i, n, k, flashSize, ramSize: INTEGER; arg, val, flash, rom, dump: EmLoad.Path;
-      noWrite, video, turbo, sound, cb2: BOOLEAN;
+      noWrite, video, turbo, sound, cb2, sized: BOOLEAN; f: Files.File;
   BEGIN n := Env.ArgCount(); i := 1; flash[0] := 0X; rom[0] := 0X; dump[0] := 0X; noWrite := FALSE; video := FALSE;
-    turbo := FALSE; sound := TRUE; cb2 := FALSE;
+    turbo := FALSE; sound := TRUE; cb2 := FALSE; sized := FALSE;
     flashSize := 80000H; ramSize := 80000H;
     WHILE ~bad & (i < n) DO Env.Arg(i, arg);
       IF (i + 1 < n) & (Equal(arg, "-flash") OR Equal(arg, "-rom") OR Equal(arg, "-flashsize")
@@ -385,7 +386,7 @@ MODULE Em16; (* em16, an emulator of the 65C816 and its relatives, for
         INC(i); Env.Arg(i, val);
         IF Equal(arg, "-flash") THEN flash := val
         ELSIF Equal(arg, "-rom") THEN rom := val
-        ELSIF Equal(arg, "-flashsize") THEN flashSize := Size(val);
+        ELSIF Equal(arg, "-flashsize") THEN flashSize := Size(val); sized := TRUE;
           IF (flashSize # 20000H) & (flashSize # 40000H) & (flashSize # 80000H) THEN
             ErrStr("-flashsize: 128K, 256K or 512K, not "); ErrStr(val); EmHost.Ln(EmHost.err); bad := TRUE
           END
@@ -426,6 +427,11 @@ MODULE Em16; (* em16, an emulator of the 65C816 and its relatives, for
       ELSE ErrStr("Invalid with -mini816: option '"); ErrStr(arg); ErrStr("'"); EmHost.Ln(EmHost.err); bad := TRUE
       END;
       INC(i)
+    END;
+    IF ~bad & ~sized & (flash[0] # 0X) THEN f := Files.Old(flash);   (* the chip the file's size *)
+      IF f # NIL THEN k := Files.Length(f);
+        IF (k = 20000H) OR (k = 40000H) THEN flashSize := k END
+      END
     END;
     IF ~bad THEN
       EmMini816.SetRam(ramSize); EmFlash.SetSize(flashSize); EmFlash.Protect(noWrite);
